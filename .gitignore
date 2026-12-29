@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.pyo
+.env
+/experiment/20*/
+/experiment/.tmp/
