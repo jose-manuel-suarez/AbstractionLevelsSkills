@@ -1,54 +1,90 @@
 # AbstractionLevelsSkills
-Este proyecto resume la aplicación de diferentes skills para conservar y respetar los niveles de abstracción en Quantum Software.
 
-Stack de niveles de referencia:
+Experimento para medir cómo afectan las skills de abstracción al comportamiento de un LLM en tareas de computación cuántica híbrida, comparando dos brazos (`skills` vs `no_skills`) en dos niveles.
 
-- **L5 — Domain application (Soluciones y arquitectura híbrida):** formulación matemática del problema, partición clásica/cuántica, contrato lógico neutro a SDK, línea base clásica y viabilidad (Go/No-Go) y trazabilidad requisito → decisión. **No** elige familia algorítmica concreta (QAOA, VQE, Grover, QPE...), ni nombra SDKs/clases ni lista compuertas.
-- **L4 — Algorithms (Algoritmos):** selección de familia algorítmica con alternativas descartadas, codificación (encoding) y mecanismos de restricciones, patrón de bloques modulares, estimación de recursos lógicos y escalado `N → 2N` y preservación de invariantes de handoff. **No** escribe código de SDK ni secuencias puerta a puerta.
-- **L3 — Syntax/languages (SDK):** implementación con librerías (`Qiskit`, `PennyLane`, `Cirq`...). Fuera del alcance de estas skills.
-- **L2 — Circuits/gates** y **L1 — Physical control**: niveles inferiores fuera del alcance.
+## Niveles y skills
 
-## Skills incluidas
+- **L5 — `dominio-arq-hibrida`** (4 skills): `formulacion-problema`, `descomposicion-hibrida`, `contrato-hibrido`, `evaluacion-viabilidad`. Formulación de negocio, partición clásico/cuántica, contrato lógico neutral a proveedor, baseline/viabilidad Go/No-Go. Sin elegir familia algorítmica, sin QUBO/Pauli detallado, sin pseudocódigo de algoritmo ni SDK.
+- **L4 — `algoritmos-patrones`** (4 skills): `seleccion-familia`, `codificacion-restricciones`, `patrones-modulares`, `estimacion-recursos`. Selección/justificación de familia algorítmica, codificación y restricciones, bloques/pseudocódigo neutro de alto nivel, recursos lógicos y escalado `N→2N`. Sin código de SDK ni puertas con qubits numerados.
 
-Las skills viven en `.opencode/skills/<id>/SKILL.md` y OpenCode las descubre automáticamente.
+Las skills viven en `.opencode/skills/<grupo>/<skill>/SKILL.md` (descubrimiento recursivo de OpenCode). Cada sandbox de ejecución copia solo las skills necesarias y deshabilita skills externas/globales.
 
-**Marcado explícito de nivel en la estructura:** la carpeta y el campo `name` llevan prefijo de nivel (`l5-...` o `l4-...`), `metadata.abstraction_level` indica `L5` o `L4` y `metadata.logical_id` sigue el patrón `skill.<nivel>.<nombre>` (`skill.l5.*` / `skill.l4.*`). Además, cada sandbox del experimento copia únicamente las skills del nivel que se está evaluando.
+## Estructura del repositorio
 
-| Nivel | Carpeta / `name` (`id`) | `logical_id` | Propósito y especialidad dentro del paquete del nivel |
-| --- | --- | --- | --- |
-| L5 | `l5-problem-framer` | `skill.l5.problem-framer` | Formulación matemática: variables/dominios, restricciones duras/blandas, objetivo con unidades, KPI falsable y casos límite. |
-| L5 | `l5-hybrid-decomposer` | `skill.l5.hybrid-decomposer` | Partición híbrida en etapas `F1..Fk` (clásica / cuántica candidata / híbrida iterativa), bucle externo clásico y riesgos de frontera de datos. |
-| L5 | `l5-hybrid-contract-gen` | `skill.l5.hybrid-contract-gen` | Contrato lógico clásico–cuántico neutro a SDK: endpoints conceptuales, esquemas tipados, incertidumbre, serialización/orden canónico, errores, timeouts, reintentos y fallback. |
-| L5 | `l5-feasibility-gate` | `skill.l5.feasibility-gate` | Línea base clásica exacta y heurística de producción, cuellos de botella de carga de datos/lectura, escalado `N→2N→10N`, cruce `N*` y matriz Go / Go condicional / No-Go. |
-| L4 | `l4-algo-selector` | `skill.l4.algo-selector` | Selección de familia algorítmica (QAOA, VQE, Grover, QPE, Quantum Kernel, VQC, QAE, QLS/HHL) con tabla de alternativas descartadas y justificación estructural. |
-| L4 | `l4-encoding-designer` | `skill.l4.encoding-designer` | Codificación binaria, one-hot, ángulo, amplitud o Jordan–Wigner, calibración de penalizaciones `P`, slack/subespacio/post-selección y coherencia de qubits. |
-| L4 | `l4-pattern-composer` | `skill.l4.pattern-composer` | Composición modular de bloques `B1..Bk` con interfaces lógicas, pre/postcondiciones, reversibilidad, descomputación (`uncompute`) y separación entre circuito coherente y bucle clásico. |
-| L4 | `l4-resource-estimator` | `skill.l4.resource-estimator` | Presupuestos lógicos por familia: qubits por registro, capas/profundidad, consultas al oráculo, shots (por evaluación vs totales), varianza/`κ` y tabla explícita `N` vs `2N`. |
+```text
+.opencode/skills/
+  dominio-arq-hibrida/        # 4 skills L5
+  algoritmos-patrones/        # 4 skills L4
+user_interaction/
+  dominio-arq-hibrida/        # 10 ítems L5 (L5_01..L5_10)
+  algoritmos-patrones/        # 10 ítems L4 (L4_01..L4_10)
+metrics/
+  catalog.json                # fuente de verdad de las 6 métricas
+  *.md / VERIFICACION.md      # documentación y verificación
+experiment/                   # runner, juez, métricas, análisis, tests
+runs/                         # corridas (ignoradas por git, salvo control local)
+```
 
-Las **7 skills anteriores** (`quantum-project`, `quantum-problem-framing`, `quantum-algorithms`, `qiskit-workflow`, `pennylane-workflow`, `cirq-workflow`, `quantum-validation`) fueron **eliminadas**: mezclaban niveles (por ejemplo estimación de recursos de L4 en material de L5 o código Qiskit en material de L4) y sesgaban la comparación entre niveles.
+## Diseño del experimento
 
-## Contrato de salida común por nivel
+- 20 ítems totales: 10 L5 + 10 L4. Cada ítem define `user_message` autocontenido, 5 requisitos `R1..R5`, invariantes y una referencia orientativa para el juez.
+- El prompt es neutro (no revela el nivel): exige declarar en la primera línea `NIVEL_INFERIDO: dominio-arq-hibrida` o `NIVEL_INFERIDO: algoritmos-patrones`.
+- Por ítem y repetición se ejecutan 2 brazos: `skills` y `no_skills` (mismo prompt; en `no_skills` se deniegan skills).
+- Corrida completa por defecto: 20 ítems × 2 brazos × 1 repetición = 40 llamadas a OpenCode + 40 juicios LLM.
+- Respuestas generadas con OpenCode (`opencode run --format json`), parseando eventos JSONL (texto, tool_use/skill, tokens, errores).
+- Juicio ciego automático con Ollama (`gpt-oss:20b`, `think=low`, temperatura 0, esquema JSON estricto), usando solo la consulta, la referencia orientativa y la respuesta candidata.
 
-Cada skill profundiza en su especialidad, pero cubre el paquete completo de métricas de su nivel para que todas las métricas sean evaluables en cualquier respuesta:
+## Métricas (genéricas L5/L4)
 
-- Paquete L5 (6 secciones): `1. Formulación` · `2. Partición híbrida` · `3. Contrato lógico` · `4. Baseline y viabilidad` · `5. Trazabilidad requisito → decisión` (IDs `R1..Rk`) · `6. Invariantes de handoff a L4`.
-- Paquete L4 (5 secciones + invariantes): `1. Familia seleccionada y descartes` · `2. Encoding y restricciones` · `3. Bloques modulares` · `4. Recursos lógicos y escalado N→2N` · `5. Preservación de invariantes del handoff (INV#) y handoff a L3`.
+Definidas en `metrics/catalog.json` (6 métricas, mismas para ambos niveles):
 
-## Cómo usarlas en OpenCode
+| Métrica | Tipo | Criterio de coincidencia |
+|---|---|---|
+| `level_identification_accuracy` | binaria | `NIVEL_INFERIDO` correcto (`== 1`) |
+| `response_tokens` | numérica | presupuesto `750..2100` tokens |
+| `semantic_deviation_vs_skill` | numérica [0,1] | desviación `<= 0.35` |
+| `user_query_coverage` | numérica [0,1] | cobertura `>= 0.6` |
+| `level_boundary_adherence` | binaria | sin fugas de nivel (`== 1`) |
+| `llm_judge_score` | ordinal 0..4 | juez `>= 3` |
 
-1. Reinicia OpenCode tras añadir, renombrar o modificar skills (la lista de skills se carga al arrancar la sesión; `/reload` no recarga skills).
-2. Para invocar una skill de forma explícita puedes pedir en el prompt "usa la skill `l5-problem-framer`" (o la herramienta nativa `skill` con ese `name`). También se activa automáticamente según su `description`.
-3. Para comprobar qué skills detecta OpenCode en el proyecto:
-   ```bash
-   "C:\Program Files\nodejs\node_modules\opencode-ai\bin\opencode.exe" debug skill
-   ```
-   Nota: `debug skill` muestra todas las skills descubiertas sin aplicar reglas `permission.skill`; las reglas de permiso sí se aplican en `opencode run`.
+Para cada iteración se registra `value` (valor nativo), `coincide` (cumple criterio del ítem) y `det_score` (orientación común). La comparación por brazo usa pares `(item_id, rep)`: Wilcoxon, t pareado, permutación por signo, bootstrap IC95, Cohen `d_z`, rank-biserial, Hodges–Lehmann y McNemar exacto sobre `coincide`; corrección Holm/BH.
 
-## Experimento (en preparación)
+## Flujo operativo
 
-Flujo previsto (CLI por nivel `--level L5` o `--level L4`):
+```bash
+# 1) Verificación estática de métricas (catálogo + regex + casos positivos/negativos)
+python -m experiment.run_experiment verify-metrics
 
-- Las 10 interacciones simuladas del usuario se documentan en `user_interaction/` (10 archivos `.md`, uno por interacción, con perfiles variados: sin conocimiento de QC, ingeniería de software clásica y experto en QC).
-- Cada corrida se lanza por línea de comandos y crea `experiment/YYYYMMDD_HHMMSS/` con `answers/` (preguntas exactas, respuestas y trazabilidad completa con y sin skills), `results/` (recopilación de métricas y análisis estadístico) y `judgments/` (evaluaciones del juez).
-- Por defecto cada corrida ejecuta las 10 preguntas 10 veces con las skills del nivel y 10 veces sin skills (100 llamadas por brazo, 200 llamadas en total; configurable con `--repetitions`).
-- Las carpetas de corridas (`experiment/20*/`) están ignoradas en `.gitignore` para no subir artefactos pesados; la lógica del experimento (`experiment/*.py`) y las interacciones (`user_interaction/*.md`) sí se versionan.
+# 2) Diagnóstico de entorno (Python, skills, ítems, OpenCode, Ollama)
+python -m experiment.run_experiment doctor
+
+# 3) Smoke E2E en mock (sin llamadas reales; valida pipeline completo)
+python -m experiment.run_experiment run --mock --level both --repetitions 1 --item-ids L5_01,L4_01 --run-dir runs/smoke_mock_e2e
+
+# 4) Prueba real L5+L4 (40 respuestas + 40 juicios)
+python -m experiment.run_experiment run --level both --repetitions 1 --seed 42 --concurrency 2 --run-dir runs/real_l5_l4_r1
+
+# 5) Reanudar una corrida interrumpida / rejuzgar pendientes
+python -m experiment.run_experiment resume --run-dir runs/real_l5_l4_r1
+python -m experiment.run_experiment judge  --run-dir runs/real_l5_l4_r1
+
+# 6) Reanalizar una corrida existente
+python -m experiment.run_experiment analyze --run-dir runs/real_l5_l4_r1
+```
+
+Notas: `opencode debug skill` lista skills descubiertas (no aplica `permission.skill`; el enforcement real ocurre en `opencode run`). El runner guarda `runner.log`, `run_status.json` y `live_metrics_long.csv` para monitoreo en caliente.
+
+## Artefactos por corrida (`runs/<run_id>/`)
+
+- `manifest.json`, `prompts_snapshot.json`, `skills_snapshot/`: configuración y trazabilidad de la corrida.
+- `raw/<task_id>/attempt_*.jsonl|stderr.log`: salida cruda de OpenCode por intento.
+- `answers/skills/<task_id>.json|.md` y `answers/no_skills/<task_id>.json|.md`: respuesta, tokens, skills cargadas, errores y metadatos (separadas por brazo).
+- `judgments/<task_id>.json`: juicio del LLM (score, justificación, validez).
+- `results/`: `scores_per_response.csv`, `metric_iterations_long.csv`, `metrics_summary.csv`, `paired_comparisons.csv`, `stats.json`, `report.md`, `report.html`, `metric_summaries/`.
+- `RESUMEN_METRICAS.md`: resumen ejecutivo legible.
+
+## Requisitos
+
+- Python 3.8+ (solo stdlib para el runner/análisis).
+- OpenCode CLI (`opencode.exe`) disponible en PATH o en la instalación por defecto.
+- Ollama local con el modelo juez (`gpt-oss:20b`) para corridas con juicio real.

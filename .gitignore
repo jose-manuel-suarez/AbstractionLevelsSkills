@@ -4,3 +4,4 @@ __pycache__/
 .env
 /experiment/20*/
 /experiment/.tmp/
+runs/

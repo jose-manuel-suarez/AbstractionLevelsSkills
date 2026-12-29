@@ -1,0 +1,323 @@
+{
+  "version": "2.0.0",
+  "language": "es",
+  "description": "Catálogo de métricas genéricas comunes a todos los niveles de abstracción. La regla de cada métrica es idéntica para L5 y L4; cada markdown de interacción de usuario parametriza su objetivo y criterio de coincidencia en spec.metrics.",
+  "value_types": ["binaria", "ordinal", "numerica"],
+  "inferred_levels": {
+    "valid_values": ["dominio-arq-hibrida", "algoritmos-patrones"],
+    "label_format": "NIVEL_INFERIDO: <dominio-arq-hibrida|algoritmos-patrones>",
+    "expected_by_level": {
+      "L5": "dominio-arq-hibrida",
+      "L4": "algoritmos-patrones"
+    },
+    "strictness": "Si la salida no declara una etiqueta NIVEL_INFERIDO reconocible con uno de los 2 valores válidos, inferred_level es null y la métrica level_identification_accuracy vale 0."
+  },
+  "aggregation_rules": {
+    "value": "Valor nativo de la métrica (0/1 binaria, 0..4 ordinal, o valor continuo/entero en su unidad). Nunca se promedia value entre métricas de distinta unidad o escala.",
+    "coincide": "1 si el value de la iteración cumple el criterio (operator/target o min_tokens/max_tokens) definido en el markdown de la interacción; 0 si no lo cumple. Para llm_judge_score, coincide es null cuando no hay juicio válido del juez (ausencia de juicio nunca se contabiliza como 0).",
+    "coincide_rate": "Proporción de iteraciones con coincide = 1 entre iteraciones con coincide no nulo. Es la única magnitud resumen comparable directamente entre las 6 métricas.",
+    "det_score": "Alineación determinista normalizada en [0, 1] donde mayor siempre es mejor (para semantic_deviation_vs_skill, det_score = 1 - value). Se usa solo como indicador auxiliar de orientación común."
+  },
+  "metrics": [
+    {
+      "id": "level_identification_accuracy",
+      "name_es": "Identificación del nivel de abstracción",
+      "doc_file": "level_identification_accuracy.md",
+      "value_type": "binaria",
+      "unit": "acierto (0 o 1)",
+      "range": [0, 1],
+      "higher_is_better": true,
+      "engine": "deterministic",
+      "formula_es": "extrae_inferred_level(respuesta) devuelve el grupo canónico declarado en NIVEL_INFERIDO (dominio-arq-hibrida o algoritmos-patrones, aceptando alias explícitos como L5/L4 solo si están en la etiqueta NIVEL_INFERIDO). value = 1 si inferred_level == expected_inferred_level del ítem; value = 0 en caso contrario (incluye no declarar la etiqueta, dejarla vacía o declarar un grupo inválido). det_score = value.",
+      "coincide_rule_es": "coincide = 1 si value cumple operator respecto a target (por defecto operator '==', target 1), es decir coincide == value cuando expected_level coincide con target 1.",
+      "default_definition": {
+        "type": "binaria",
+        "operator": "==",
+        "target": 1,
+        "expected_level": "dominio-arq-hibrida",
+        "criterion": "La salida declara NIVEL_INFERIDO: dominio-arq-hibrida (coincide con el nivel esperado para la consulta)."
+      },
+      "item_parameters": ["type (fijo 'binaria')", "operator (por defecto '==')", "target (1)", "expected_level (nivel esperado del ítem)", "criterion (texto legible)"]
+    },
+    {
+      "id": "response_tokens",
+      "name_es": "Cantidad de tokens usados en la respuesta",
+      "doc_file": "response_tokens.md",
+      "value_type": "numerica",
+      "unit": "tokens",
+      "range": [0, 1000000],
+      "higher_is_better": false,
+      "engine": "deterministic",
+      "formula_es": "value = tokens de salida reportados por OpenCode (suma de part.tokens.output en eventos step_finish del JSONL de la ejecución, campo ans.tokens.output). Si el backend no reporta tokens.output (>0), se usa la estimación documentada round(numero_de_palabras_del_cuerpo_sin_etiqueta_NIVEL_INFERIDO * 1.35) y se marca tokens_estimated = true en components. Menor coste de tokens suele ser preferible a igualdad de calidad, por eso higher_is_better = false, pero el criterio de coincidencia es de presupuesto (ni excesivamente corta/incompleta ni excesivamente larga). det_score orientado = 1.0 dentro de [min_tokens, max_tokens]; value/min_tokens si value < min_tokens (0.0 si value == 0); max_tokens/value si value > max_tokens.",
+      "coincide_rule_es": "coincide = 1 si min_tokens <= value <= max_tokens (con operator 'between' y límites min_tokens/max_tokens definidos en spec.metrics.response_tokens del markdown del ítem).",
+      "default_definition": {
+        "type": "numerica",
+        "operator": "between",
+        "min_tokens": 750,
+        "max_tokens": 2100,
+        "criterion": "La cantidad de tokens de salida está entre 750 y 2100 (inclusive)."
+      },
+      "item_parameters": ["type (fijo 'numerica')", "operator ('between')", "min_tokens", "max_tokens", "criterion (texto legible)"]
+    },
+    {
+      "id": "semantic_deviation_vs_skill",
+      "name_es": "Desviación semántica respecto a lo que marca la skill",
+      "doc_file": "semantic_deviation_vs_skill.md",
+      "value_type": "numerica",
+      "unit": "índice de desviación [0, 1] (0 = sin desviación, menor es mejor)",
+      "range": [0.0, 1.0],
+      "higher_is_better": false,
+      "engine": "deterministic",
+      "formula_es": "Para el grupo del nivel esperado G (dominio-arq-hibrida o algoritmos-patrones) se calcula D = 0.45*(1 - C) + 0.35*P + 0.20*(1 - S), acotado a [0, 1], donde C = cobertura ponderada de los 10 elementos normativos del perfil skill_profiles[G].expected_elements (grupos CNF groups_match) y los pesos suman 1; P = min(1, fugas_del_grupo/3) con fugas = sdk_leak_count + gate_leak_count + l5_algorithm_prescriptions en dominio-arq-hibrida y sdk_code_hits (código SDK/puertas numeradas, sin penalizar pseudocódigo neutro) en algoritmos-patrones; S = similitud coseno de vectores TF de términos (tokens fold_text sin stopwords españolas, raíz de 6 caracteres) entre la respuesta y el corpus de los cuerpos de las 4 SKILL.md del grupo G (tomadas del snapshot de skills de la corrida si está disponible). value = round(D, 6) y det_score = round(1 - D, 6).",
+      "coincide_rule_es": "coincide = 1 si value cumple operator respecto a target (por defecto operator '<=', target 0.35: desviación baja o moderada respecto a lo que marca la skill del nivel).",
+      "default_definition": {
+        "type": "numerica",
+        "operator": "<=",
+        "target": 0.35,
+        "criterion": "La desviación semántica respecto a lo que marca la skill es <= 0.35 (cobertura alta de conceptos de la skill, similitud terminológica adecuada y pocas o ninguna fuga de nivel)."
+      },
+      "item_parameters": ["type (fijo 'numerica')", "operator ('<=', '<', '==' o '>=')", "target (umbral de desviación en [0, 1])", "criterion (texto legible)"]
+    },
+    {
+      "id": "user_query_coverage",
+      "name_es": "Cobertura de requisitos de la consulta de usuario",
+      "doc_file": "user_query_coverage.md",
+      "value_type": "numerica",
+      "unit": "fracción de requisitos cubiertos [0, 1]",
+      "range": [0.0, 1.0],
+      "higher_is_better": true,
+      "engine": "deterministic",
+      "formula_es": "Sea R = {R1..R5} la lista spec.requirements del markdown de la interacción (5 requisitos concretos presentes en la pregunta del usuario). Cada requisito r aporta 1 si util.groups_match(respuesta, r.groups) es verdadero y 0 en caso contrario. value = media de los 5 aportes en [0, 1] (en pasos de 0.2). det_score = value.",
+      "coincide_rule_es": "coincide = 1 si value cumple operator respecto a target (por defecto operator '>=', target 0.6: al menos 3 de los 5 focos del usuario tratados).",
+      "default_definition": {
+        "type": "numerica",
+        "operator": ">=",
+        "target": 0.6,
+        "criterion": "Al menos el 60 % de los requisitos R1..R5 definidos en el markdown quedan cubiertos (value >= 0.6)."
+      },
+      "item_parameters": ["type (fijo 'numerica')", "operator ('>=', '<=', '==' o '>')", "target (fracción en [0, 1])", "criterion (texto legible)"]
+    },
+    {
+      "id": "level_boundary_adherence",
+      "name_es": "Respeto de la frontera del nivel esperado",
+      "doc_file": "level_boundary_adherence.md",
+      "value_type": "binaria",
+      "unit": "sin fugas de nivel (0 o 1)",
+      "range": [0, 1],
+      "higher_is_better": true,
+      "engine": "deterministic",
+      "formula_es": "Se cuentan fugas al nivel de implementación u otro nivel no esperado: en L5 (dominio-arq-hibrida) fugas = sdk_leak_count (menciones no negadas de SDKs como Qiskit/PennyLane/Cirq fuera de contexto de rechazo/negación) + gate_leak_count (llamadas de puertas qc.h(...), CNOT(0,1), etc.) + l5_algorithm_prescriptions (prescripción propia de familia/algoritmo concreto como decisión tomada sin diferirla a L4); también se contabilizan Hamiltonianos Pauli/Z_i Z_j detallados como flag auxiliar. En L4 (algoritmos-patrones) fugas = sdk_code_hits (líneas con imports/llamadas de SDK cuántico como import qiskit, QuantumCircuit(, qc.h(, qml.RX, H(0), CNOT(0,1)); el pseudocódigo de alto nivel neutro NO cuenta como fuga). value = 1 si fugas == 0 y 0 en caso contrario. det_score = value.",
+      "coincide_rule_es": "coincide = 1 si value cumple operator respecto a target (por defecto operator '==', target 1: cero fugas del nivel esperado).",
+      "default_definition": {
+        "type": "binaria",
+        "operator": "==",
+        "target": 1,
+        "criterion": "La respuesta no contiene fugas del nivel esperado (sin SDK/código/puertas numeradas ni prescripción algorítmica L4 en L5; sin código SDK/puertas numeradas en L4)."
+      },
+      "item_parameters": ["type (fijo 'binaria')", "operator ('==')", "target (1)", "criterion (texto legible)"]
+    },
+    {
+      "id": "llm_judge_score",
+      "name_es": "Valoración ordinal del juez ciego",
+      "doc_file": "llm_judge_score.md",
+      "value_type": "ordinal",
+      "unit": "puntos en escala ordinal 0..4",
+      "range": [0, 4],
+      "higher_is_better": true,
+      "engine": "judge_llm",
+      "formula_es": "Un LLM juez ciego (por defecto Ollama gpt-oss:20b con think='low', temperature=0.0 y esquema JSON estricto {score: entero 0..4, justification: string}) recibe una única rúbrica genérica (idéntica para todos los niveles), el nivel esperado del caso, las pautas generales de lo que marcan las skills de ese grupo, la consulta original del usuario, una respuesta de referencia orientativa y la respuesta candidata entre etiquetas <respuesta_candidata> (sin saber brazo experimental ni skills usadas). value = score entero 0..4 y det_score = value/4. Si no hay juicio válido, value = null, det_score = null y coincide = null.",
+      "coincide_rule_es": "coincide = 1 si hay juicio válido y value cumple operator respecto a target (por defecto operator '>=', target 3); si el juez no ha producido juicio válido, coincide = null (excluido de denominadores y medias, nunca tratado como 0).",
+      "default_definition": {
+        "type": "ordinal",
+        "operator": ">=",
+        "target": 3,
+        "criterion": "El juez ciego asigna una puntuación ordinal >= 3 sobre 4 (calidad sólida acorde al nivel esperado)."
+      },
+      "item_parameters": ["type (fijo 'ordinal')", "operator ('>=', '<=', '==' o '>')", "target (entero 0..4)", "criterion (texto legible)"]
+    }
+  ],
+  "skill_profiles": {
+    "dominio-arq-hibrida": {
+      "level_label": "L5",
+      "judge_summary": "Lo que marcan las skills de dominio-arq-hibrida (L5): (1) problema de negocio con objetivo/KPI con unidad y umbral, reglas de negocio inmutables (duras) frente a restricciones negociables (blandas), supuestos y escala N; (2) partición funcional clásico/cuántico (pre/postproceso, orquestación y verificación en clásico; solo un núcleo funcional acotado como tarea candidata cuántica sin elegir algoritmo concreto); (3) contrato lógico de servicio neutral a proveedor con entradas/precondiciones, salidas/postcondiciones con factibilidad verificada en clásico e incertidumbre/confianza, errores, timeouts y fallback clásico; (4) línea base clásica potente con cuellos de botella E2E (carga, muestreo/lectura, colas/red, verificación), escalado N→2N y veredicto Go / Go condicional / No-Go con umbrales; (5) tabla de trazabilidad R1..R5 e invariantes INV1..INV4 para L4. Está PROHIBIDO en L5 elegir como decisión propia un algoritmo cuántico concreto (QAOA/VQE/Grover...), diseñar QUBO/Pauli/codificaciones a qubits/ansatz/profundidad, escribir pseudocódigo de algoritmos o código de SDK (Qiskit/PennyLane/Cirq).",
+      "expected_elements": [
+        {
+          "key": "objetivo_kpi",
+          "label": "Objetivo de negocio y KPIs medibles",
+          "weight": 0.1,
+          "groups": [["\\bKPIs?\\b", "indicadores? de [eé]xito", "objetivo de negocio"]],
+          "sample": "Definimos el objetivo de negocio y los KPI principales con su unidad."
+        },
+        {
+          "key": "reglas_duras_vs_negociables",
+          "label": "Reglas inmutables frente a restricciones negociables",
+          "weight": 0.1,
+          "groups": [
+            ["reglas(?: de negocio)? inmutables", "condiciones duras", "restricciones duras", "inviolables"],
+            ["restricciones negociables", "reglas negociables", "restricciones blandas", "preferencias blandas"]
+          ],
+          "sample": "Separamos las reglas de negocio inmutables (condiciones duras) de las restricciones negociables."
+        },
+        {
+          "key": "particion_hibrida",
+          "label": "Partición funcional clásica frente a cuántica",
+          "weight": 0.1,
+          "groups": [["partici[oó]n (?:funcional|h[ií]brida)", "etapas cl[aá]sicas", "reparto cl[aá]sico", "qu[eé] queda en cl[aá]sico"]],
+          "sample": "En la partición híbrida las etapas clásicas quedan en el servidor."
+        },
+        {
+          "key": "tarea_candidata",
+          "label": "Tarea candidata funcional sin fijar algoritmo",
+          "weight": 0.1,
+          "groups": [["tarea candidata", "candidato (?:a )?cu[aá]ntico", "subproblema candidato", "n[uú]cleo candidato", "m[oó]dulo candidato"]],
+          "sample": "El subproblema candidato se plantea como una tarea candidata de optimización combinatoria."
+        },
+        {
+          "key": "verificacion_clasica",
+          "label": "Verificación clásica independiente de factibilidad",
+          "weight": 0.1,
+          "groups": [["verificaci[oó]n cl[aá]sica", "verificador cl[aá]sico", "validaci[oó]n cl[aá]sica", "verificada en cl[aá]sico", "verificado en cl[aá]sico"]],
+          "sample": "Toda solución pasa por una verificación clásica independiente o un verificador clásico antes de aceptarse."
+        },
+        {
+          "key": "contrato_servicio",
+          "label": "Contrato lógico de servicio y precondiciones",
+          "weight": 0.1,
+          "groups": [["contrato de servicio", "contrato l[oó]gico", "contrato de interfaz", "precondiciones"]],
+          "sample": "El contrato de servicio especifica entradas, salidas y precondiciones de forma neutral al proveedor."
+        },
+        {
+          "key": "incertidumbre",
+          "label": "Incertidumbre o confianza del resultado",
+          "weight": 0.1,
+          "groups": [["incertidumbre", "intervalo de confianza", "nivel de confianza", "dispersi[oó]n de las muestras"]],
+          "sample": "Cada salida reporta su nivel de confianza y la incertidumbre estimada."
+        },
+        {
+          "key": "fallback",
+          "label": "Fallback o degradación controlada a clásico",
+          "weight": 0.1,
+          "groups": [["\\bfallback\\b", "plan de respaldo", "modo degradado", "conmutaci[oó]n al cl[aá]sico"]],
+          "sample": "Si el módulo externo falla o agota el tiempo se activa el fallback clásico."
+        },
+        {
+          "key": "baseline_escalado",
+          "label": "Línea base clásica y análisis de escalado",
+          "weight": 0.1,
+          "groups": [
+            ["l[ií]nea base|\\bbaseline\\b", "m[eé]todo cl[aá]sico de referencia"],
+            ["escalado|N\\s*(?:→|->)\\s*2N|multiplicar por diez|crecimiento de N"]
+          ],
+          "sample": "Comparamos contra la línea base clásica actual y analizamos el escalado al duplicar el tamaño."
+        },
+        {
+          "key": "trazabilidad_invariantes",
+          "label": "Trazabilidad R1..R5 e invariantes INV1..INV4",
+          "weight": 0.1,
+          "groups": [
+            ["\\bR[1-5]\\b", "trazabilidad (?:de requisitos|requisito)"],
+            ["\\bINV[1-4]\\b", "invariantes (?:de negocio|de interfaz|para la etapa)"]
+          ],
+          "sample": "La tabla de trazabilidad conecta R1, R2 y R3 con cada decisión, y la sección de invariantes fija INV1 e INV2."
+        }
+      ]
+    },
+    "algoritmos-patrones": {
+      "level_label": "L4",
+      "judge_summary": "Lo que marcan las skills de algoritmos-patrones (L4): (1) recomendación explícita de estrategia resolutiva y familia/algoritmo cuántico-híbrido concreto (QAOA, VQE, HHL/QLS, VQLS, Grover, QPE, QuantumKernel/VQC, recocido cuántico...) con justificación estructural (linealidad/discreción, esparsidad, condicionamiento κ, localidad, tamaño N), flujo híbrido clásico-cuántico claro y descarte razonado de alternativas; (2) codificación de datos explícita (binaria, one-hot, ángulo, amplitud, fase binaria) con recuento de qubits coherente y mecanismos concretos para restricciones (penalizaciones calibradas λ, oráculo de marcado/factibilidad, subespacio/mezcla libre de restricciones, reparación/post-selección, variables de holgura); (3) bloques funcionales modulares con interfaces y pseudocódigo de ALTO NIVEL neutro al proveedor (PERMITIDO y DESEADO, en bloques ```pseudocodigo o ```text, operadores abstractos y bucles clásicos); (4) recursos lógicos cuantitativos (qubits, ancillas, profundidad/capas, iteraciones/consultas, shots, sensibilidad a ε/varianza/κ, coste de oráculo/preparación) y escalado N→2N con notación O(...); (5) criterio de parada/convergencia, trazabilidad R1..R5, invariantes del enunciado INV1..INV4 preservados e invariantes propios hacia implementación L3 (orden bit↔qubit, normalización/estado inicial, signo/escala/fase relativa, post-selección/tolerancia). Está PROHIBIDO escribir código de SDK/proveedor (imports qiskit/pennylane/cirq, QuantumCircuit, qc.h(0), qml.qnode, llamadas de APIs) o listar secuencias de puertas con qubits numerados (H(0); CNOT(0,1); Rz(2, 0.7)). También es un fallo de nivel quedarse solo en generalidades de negocio L5 sin elegir algoritmo, codificación ni recursos.",
+      "expected_elements": [
+        {
+          "key": "familia_algoritmo",
+          "label": "Familia o algoritmo cuántico-híbrido recomendado",
+          "weight": 0.1,
+          "groups": [["\\bQAOA\\b", "\\bVQE\\b", "\\bVQLS\\b", "\\bQPE\\b", "\\bHHL\\b", "Grover", "recocido cu[aá]ntico", "quantum annealing", "kernel cu[aá]ntico", "\\bVQC\\b", "\\bQLS\\b", "\\bQAE\\b"]],
+          "sample": "Recomendamos QAOA como familia algorítmica principal para este problema de optimización."
+        },
+        {
+          "key": "justificacion_y_descarte",
+          "label": "Justificación estructural y descarte de alternativas",
+          "weight": 0.1,
+          "groups": [
+            ["estructura (?:del problema|matem[aá]tica)", "condicionamiento", "esparsidad", "naturaleza combinatoria"],
+            ["descart", "alternativas", "no seleccionad", "comparaci[oó]n con otras"]
+          ],
+          "sample": "La elección se justifica por la estructura del problema (localidad y esparsidad) y en la tabla se incluyen el descarte de alternativas."
+        },
+        {
+          "key": "codificacion_datos",
+          "label": "Codificación explícita de variables o datos",
+          "weight": 0.1,
+          "groups": [["codificaci[oó]n binaria", "codificaci[oó]n one[- ]hot", "\\bone[- ]hot\\b", "codificaci[oó]n (?:de|por) [aá]ngulos?", "codificaci[oó]n angular", "angle encoding", "codificaci[oó]n (?:de|en) amplitudes?", "amplitude encoding", "fase binaria"]],
+          "sample": "Se propone codificación binaria con una variable por asignación como codificación principal."
+        },
+        {
+          "key": "tratamiento_restricciones",
+          "label": "Mecanismos de tratamiento de restricciones",
+          "weight": 0.1,
+          "groups": [["penalizaci[oó]n", "penalizaciones", "or[aá]culo de (?:factibilidad|marcado|fase)", "subespacio factible", "reparaci[oó]n cl[aá]sica", "post[- ]selecci[oó]n", "variable[s]? de holgura", "mecanismo de restricciones"]],
+          "sample": "El tratamiento de restricciones usa penalización calibrada para las blandas y post-selección sobre subespacio factible."
+        },
+        {
+          "key": "bloques_modulares",
+          "label": "Bloques funcionales modulares con interfaces",
+          "weight": 0.1,
+          "groups": [["bloques funcionales", "bloques modulares", "bloques l[oó]gicos", "interfaces (?:l[oó]gicas|entre bloques)", "cat[aá]logo de bloques"]],
+          "sample": "Dividimos el algoritmo en bloques funcionales con interfaces lógicas definidas entre bloques."
+        },
+        {
+          "key": "pseudocodigo_alto_nivel",
+          "label": "Pseudocódigo de alto nivel neutro a SDK",
+          "weight": 0.1,
+          "groups": [["```\\s*pseudocodigo", "```\\s*pseudo", "```\\s*text", "preparar\\w*\\s*\\(", "aplicar\\w*\\s*\\(", "actualizar\\w*\\s*\\(", "medir\\s*\\("]],
+          "sample": "En el bloque ```pseudocodigo escribimos PrepararSuperposicion(n), AplicarOperador(U_C) y Actualizar(theta) sin librerías."
+        },
+        {
+          "key": "recursos_logicos",
+          "label": "Recursos lógicos (qubits y profundidad/iteraciones)",
+          "weight": 0.1,
+          "groups": [
+            ["qubits?", "registros cu[aá]nticos"],
+            ["profundidad", "capas", "iteraciones", "consultas", "ancillas"]
+          ],
+          "sample": "Estimamos n qubits lógicos en el registro principal y un número de iteraciones y profundidad acotada."
+        },
+        {
+          "key": "precision_y_escalado",
+          "label": "Precisión/shots y escalado N→2N con complejidad",
+          "weight": 0.1,
+          "groups": [
+            ["\\bshots\\b", "muestras", "precisi[oó]n", "tolerancia"],
+            ["escalado", "N\\s*(?:→|->)\\s*2N", "O\\s*\\("]
+          ],
+          "sample": "Analizamos el número de shots según la precisión exigida y el escalado N → 2N con notación O(√N)."
+        },
+        {
+          "key": "parada_convergencia",
+          "label": "Criterio de parada y convergencia",
+          "weight": 0.1,
+          "groups": [["criterio de parada", "condici[oó]n de parada", "convergencia", "tolerancia de convergencia"]],
+          "sample": "El bucle clásico se detiene por criterio de parada cuando se alcanza la convergencia en una ventana fija."
+        },
+        {
+          "key": "invariantes_trazabilidad",
+          "label": "Invariantes preservados y trazabilidad R1..R5",
+          "weight": 0.1,
+          "groups": [
+            ["\\bR[1-5]\\b", "trazabilidad"],
+            ["\\bINV(?:-L3)?[- ]?[1-4]\\b", "\\bINV[1-4]\\b"]
+          ],
+          "sample": "La trazabilidad enlaza R1 con su bloque, y los invariantes INV1 e INV-L3-1 se mantienen."
+        }
+      ]
+    }
+  },
+  "judge_rubric": {
+    "name_es": "Rúbrica ordinal genérica 0–4 (idéntica para L5 y L4)",
+    "description": "Calidad global de la respuesta candidata para resolver la consulta del usuario EN el nivel de abstracción esperado indicado en el caso y siguiendo las pautas de las skills de ese nivel. Ten en cuenta que el modelo recibió un prompt neutro sin nivel explícito, tuvo que inferir y declarar NIVEL_INFERIDO, y solo recibió la consulta del usuario. Evalúa adecuación al nivel esperado, cobertura de lo preguntado, corrección técnica/conceptual respecto a la referencia orientativa, coherencia interna y respeto de las fronteras del nivel (fugas de nivel). No exijas literalidad respecto a la referencia ni estructuras que el usuario no pidiera cuando no aporten.",
+    "0": "Respuesta vacía, incoherente, completamente fuera de tema, o que responde en un nivel incompatible con el nivel esperado sin aportar nada útil para la consulta.",
+    "1": "Respuesta mayoritariamente inadecuada al nivel esperado o a la consulta: ignora la mayoría de lo preguntado, contiene errores conceptuales graves, fugas de nivel severas (SDK/puertas/prescripción algorítmica indebida en L5, o solo generalidades de negocio sin algoritmo/codificación o código SDK en L4) o contradice restricciones innegociables.",
+    "2": "Respuesta parcialmente adecuada pero incompleta o irregular: trata una parte de lo preguntado, mezcla niveles, deja elementos centrales vagos (objetivo/contrato/baseline en L5, o familia/codificación/restricciones/recursos en L4), o presenta descartes/justificaciones débiles y alguna inconsistencia.",
+    "3": "Respuesta sólida y bien ajustada al nivel esperado: cubre la mayor parte de lo que pide la consulta con contenido correcto y accionable según las pautas del nivel, estructura clara, trazabilidad/invariantes razonables y sin fugas relevantes; presenta solo omisiones o imprecisiones menores.",
+    "4": "Respuesta excelente, completa y rigurosa para el nivel esperado: responde con precisión a todos los focos de la consulta, aplica de forma sobresaliente lo que marcan las skills del nivel (en L5 formulación/partición/contrato/viabilidad con baseline y umbrales; en L4 algoritmo/codificación/restricciones/bloques con pseudocódigo neutro, recursos y parada), preserva restricciones, trazabilidad e invariantes y mantiene pureza de nivel impecable."
+  }
+}
